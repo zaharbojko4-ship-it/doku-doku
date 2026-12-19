@@ -1,47 +1,77 @@
-name: Build Minecraft Mod (Forge 1.20.1)
+package ua.onepiece.dokudoku.init;
 
-on:
-  push:
-  workflow_dispatch:
+import com.mojang.brigadier.CommandDispatcher;
+import net.minecraft.ChatFormatting;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.EntityArgument;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraftforge.event.RegisterCommandsEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+import ua.onepiece.dokudoku.DokuDokuMod;
+import ua.onepiece.dokudoku.power.PoisonData;
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+@Mod.EventBusSubscriber(modid = DokuDokuMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
+public class ModCommands {
 
-      - name: Unpack mod archive if uploaded as zip
-        run: |
-          if [ ! -f "build.gradle" ]; then
-            for f in *.zip; do
-              if [ -f "$f" ] && unzip -l "$f" build.gradle >/dev/null 2>&1; then
-                unzip -o "$f" -x '.github/*'
-                break
-              fi
-            done
-          fi
+    @SubscribeEvent
+    public static void onRegisterCommands(RegisterCommandsEvent event) {
+        CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
 
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
-        with:
-          java-version: '17'
-          distribution: 'temurin'
+        dispatcher.register(Commands.literal("doku")
+                .then(Commands.literal("give")
+                        .requires(src -> src.hasPermission(2))
+                        .executes(ctx -> grant(ctx.getSource(), ctx.getSource().getPlayerOrException()))
+                        .then(Commands.argument("target", EntityArgument.player())
+                                .executes(ctx -> grant(ctx.getSource(), EntityArgument.getPlayer(ctx, "target")))))
+                .then(Commands.literal("remove")
+                        .requires(src -> src.hasPermission(2))
+                        .executes(ctx -> remove(ctx.getSource(), ctx.getSource().getPlayerOrException()))
+                        .then(Commands.argument("target", EntityArgument.player())
+                                .executes(ctx -> remove(ctx.getSource(), EntityArgument.getPlayer(ctx, "target")))))
+                .then(Commands.literal("cooldown")
+                        .requires(src -> src.hasPermission(2))
+                        .executes(ctx -> {
+                            ServerPlayer p = ctx.getSource().getPlayerOrException();
+                            PoisonData.resetCooldowns(p);
+                            PoisonData.setEnergy(p, PoisonData.MAX_ENERGY);
+                            PoisonData.syncToClient(p);
+                            ctx.getSource().sendSuccess(() ->
+                                    Component.literal("Кулдауни Доку Доку скинуто, енергію відновлено!")
+                                            .withStyle(ChatFormatting.LIGHT_PURPLE), false);
+                            return 1;
+                        }))
+                .then(Commands.literal("help")
+                        .executes(ctx -> {
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "§5[Doku Doku no Mi]§r Керування:\n" +
+                                    "§e[Z]§r — Гідра (3 отруйні 3D голови дракона)\n" +
+                                    "§e[X]§r — Хлор-Куля (вибухова отруйна бомба)\n" +
+                                    "§e[C]§r — Дорога Отрути (швидкий ривок уперед)\n" +
+                                    "§e[R]§r — Доку Гумо (густа отруйна хмара)\n" +
+                                    "§e[V]§r — Демон Отрути: Пекельний Вирок (16 с)\n" +
+                                    "§d[ПКМ Клинком Гідри]§r — Залп отруйних дротиків (+25% шкоди)"
+                            ), false);
+                            return 1;
+                        }))
+        );
+    }
 
-      - name: Setup Gradle 8.8
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.8'
+    private static int grant(CommandSourceStack src, ServerPlayer target) {
+        PoisonData.setHasFruit(target, true);
+        PoisonData.syncToClient(target);
+        src.sendSuccess(() -> Component.literal("Видано силу Доку Доку гравцю " + target.getName().getString())
+                .withStyle(ChatFormatting.LIGHT_PURPLE), true);
+        return 1;
+    }
 
-      - name: Build Mod JAR
-        run: gradle build --no-daemon
-
-      - name: Upload Compiled JAR
-        uses: actions/upload-artifact@v4
-        with:
-          name: compiled-mod-forge-1.20.1
-          path: |
-            build/libs/*.jar
-            !build/libs/*-sources.jar
+    private static int remove(CommandSourceStack src, ServerPlayer target) {
+        PoisonData.setHasFruit(target, false);
+        PoisonData.syncToClient(target);
+        src.sendSuccess(() -> Component.literal("Знято силу Доку Доку з гравця " + target.getName().getString())
+                .withStyle(ChatFormatting.AQUA), true);
+        return 1;
+    }
+}
